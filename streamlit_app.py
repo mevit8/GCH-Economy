@@ -27,8 +27,8 @@ with st.sidebar:
     st.markdown(
         """
         - **BAU** — Business-as-usual (SSP2–RCP4.5)
-        - **Reference** — With climate impacts
         - **NC** — National Commitments
+        - **NC vs BAU** — Effect of NC relative to BAU
         """
     )
 

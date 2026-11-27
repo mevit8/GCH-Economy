@@ -12,20 +12,18 @@ commodities and fossil-fuel CO₂ emissions.
 |------|-------------|
 | **Introduction** | Overview of the CGE approach, model and scenarios |
 | **Methodology** | How GTAP-E works: shocks, agent responses, new equilibrium |
-| **Explore results** | Four interactive world maps — % change in sectoral output per country |
+| **Explore results** | Interactive world maps in four tabs — sectoral output, primary factor demand, export volumes and economic welfare (EV) |
 
 ## Sectors
 
-- 🌾 **Agriculture** — crops, livestock, fisheries, forestry
-- 🏭 **Industry** — manufacturing, mining, energy production
-- 🚢 **Transport** — land, air and water freight/mobility
-- 🏦 **Services** — financial, public, business and social services
+Agriculture · Transport · Services · Fossil Energy · Electricity ·
+Energy intensive industries · Other industries
 
 ## Scenarios
 
 - **BAU** — Business-as-usual (SSP2–RCP4.5, no additional climate policy)
-- **Reference** — No additional climate policy but with explicit climate impacts
-- **NC** — National Commitments (NDCs + climate-neutrality targets)
+- **NC** — National Commitments (NDCs)
+- **NC vs BAU** — Effect of NC relative to BAU in 2050
 
 ## Setup
 
@@ -57,7 +55,7 @@ economicgch/
 ├── utils/
 │   └── data.py             # Data loading, ISO-3 mapping, stats
 ├── data/
-│   └── Results_GTAP.csv    # GTAP-E output (% change by country & sector)
+│   └── GTAP_BAU_vs_NDC.xlsx  # GTAP-E results: QO, QFE, QXW, EV sheets
 ├── .streamlit/
 │   └── config.toml         # Theme & layout configuration
 ├── requirements.txt
@@ -67,9 +65,19 @@ economicgch/
 
 ## Data
 
-`data/Results_GTAP.csv` contains the percentage change in sectoral output
-for ~128 countries across four sector groups (Agriculture, Industry,
-Transport, Services) under the BAU scenario.
+`data/GTAP_BAU_vs_NDC.xlsx` holds the GTAP-E results for 128 countries plus
+four regional aggregates (Africa, America, Asia, Europe — not plotted):
+
+| Sheet | Content | BAU / NC columns | NC vs BAU column |
+|---|---|---|---|
+| `QO` | Sectoral output | `BAU_Growth_2017_2050_pct`, `NDC_Growth_2017_2050_pct` (% change 2017–2050) | `NDC_vs_BAU_2050_pct` (% difference, 2050) |
+| `QFE` | Primary factor demand | same | same |
+| `QXW` | Export volumes | same | same |
+| `EV` | Equivalent variation | `EV_BAU`, `EV_NDC` (USD million) | `Welfare_Effect_pct_BAU_2050_GDP` (% of BAU 2050 GDP) |
+
+Rows are matched by geography and sector name. Only seven sectors are
+plotted; `Industry` and the transport sub-sectors are ignored. Values are
+used exactly as supplied; blank cells show as "No data".
 
 ## References
 

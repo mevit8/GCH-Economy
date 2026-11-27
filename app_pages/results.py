@@ -1,57 +1,149 @@
-"""Explore results page — four choropleth world maps."""
+"""Explore results page — four result tabs sharing one scenario selector."""
 
-import streamlit as st
-import plotly.express as px
-import plotly.graph_objects as go
+import numpy as np
 import pandas as pd
+import plotly.graph_objects as go
+import streamlit as st
 
-from utils.data import SECTORS, SECTOR_META, load_gtap_data, get_summary_stats
+from utils.data import (
+    DATA_FILE,
+    RESULTS,
+    SCENARIOS,
+    SECTORAL_RESULTS,
+    SECTOR_META,
+    SECTORS,
+    Measure,
+    get_measure,
+    get_summary_stats,
+    load_ev,
+    load_sectoral,
+    sector_values,
+)
 
 # ---------------------------------------------------------------------------
-# Helpers
+# Colours (from the shared GCH theme)
+# ---------------------------------------------------------------------------
+NEG_COLOR = "#C62828"     # negative pole
+POS_COLOR = "#1B6CA8"     # positive pole
+MID_COLOR = "#E3E7EB"     # neutral grey midpoint
+NO_DATA_COLOR = "#8E99A4" # "No data" fill — darker than the midpoint
+LAND_COLOR = "#FFFFFF"    # countries not covered by the model
+
+DIVERGING = [[0.0, NEG_COLOR], [0.5, MID_COLOR], [1.0, POS_COLOR]]
+SEQUENTIAL = [[0.0, "#EEF4FB"], [0.5, "#3D8FBF"], [1.0, "#0A2D52"]]
+
+CLIP_QUANTILE = 0.95  # colour range covers 95% of |values|; hover shows exact values
+
+
+# ---------------------------------------------------------------------------
+# Cached data
 # ---------------------------------------------------------------------------
 
-COLOR_SCALES = {
-    "Agriculture": "YlGn",
-    "Industry":    "Blues",
-    "Transport":   "Oranges",
-    "Services":    "Purples",
-}
+@st.cache_data(show_spinner="Loading GTAP results…")
+def _load_all(filepath: str) -> dict[str, pd.DataFrame]:
+    data = {sheet: load_sectoral(sheet, filepath) for sheet in SECTORAL_RESULTS}
+    data["EV"] = load_ev(filepath)
+    return data
 
 
-def _make_map(df: pd.DataFrame, sector: str, selected_country: str | None) -> go.Figure:
-    """Build a Plotly choropleth for one sector."""
-    meta = SECTOR_META[sector]
-    col = df[sector]
-    v_min, v_max = col.min(), col.max()
+# ---------------------------------------------------------------------------
+# Map
+# ---------------------------------------------------------------------------
 
-    fig = px.choropleth(
-        df,
-        locations="iso3",
-        color=sector,
-        hover_name="country_raw",
-        hover_data={
-            "iso3": False,
-            sector: ":.1f",
-        },
-        color_continuous_scale=COLOR_SCALES[sector],
-        range_color=(v_min, v_max),
-        labels={sector: "% change"},
-        projection="natural earth",
-    )
+def _color_encoding(values: pd.Series, measure: Measure) -> tuple[np.ndarray, dict, str]:
+    """Return (z, colour-axis kwargs, caption about the colour scale)."""
+    v = values.to_numpy(dtype=float)
 
-    fig.update_traces(
-        marker_line_width=0.4,
-        marker_line_color="white",
-    )
+    if measure.kind == "usd" and (v > 0).all():
+        # EV levels span several orders of magnitude → log colour scale.
+        z = np.log10(v)
+        lo, hi = float(z.min()), float(z.max())
+        ticks = np.arange(np.ceil(lo), np.floor(hi) + 1)
+        return z, dict(
+            colorscale=SEQUENTIAL,
+            zmin=lo, zmax=hi,
+            colorbar_tickvals=ticks,
+            colorbar_ticktext=[f"{10 ** t:,.0f}" for t in ticks],
+        ), "Logarithmic colour scale."
+
+    lim = float(np.quantile(np.abs(v), CLIP_QUANTILE)) if len(v) else 1.0
+    lim = lim or 1.0
+    caption = ""
+    if np.abs(v).max() > lim:
+        caption = (
+            f"Colour scale capped at ±{lim:,.0f}{'%' if measure.kind == 'pct' else ''} "
+            f"({CLIP_QUANTILE:.0%} of countries); hover for exact values."
+        )
+    tick_suffix = "%" if measure.kind == "pct" else ""
+    return np.clip(v, -lim, lim), dict(
+        colorscale=DIVERGING, zmin=-lim, zmax=lim,
+        colorbar_ticksuffix=tick_suffix,
+    ), caption
+
+
+def _make_map(
+    vals: pd.DataFrame,
+    measure: Measure,
+    selected_country: str | None,
+    height: int = 320,
+) -> tuple[go.Figure, str]:
+    """Choropleth of `vals` (country, iso3, value). Blank values are shown as 'No data'."""
+    vals = vals.dropna(subset=["iso3"])
+    has = vals[vals["value"].notna()]
+    missing = vals[vals["value"].isna()]
+
+    fig = go.Figure()
+    caption = ""
+
+    if not has.empty:
+        z, color_kw, caption = _color_encoding(has["value"], measure)
+        colorbar = dict(
+            title=dict(text=measure.colorbar, side="right"),
+            thickness=12,
+            len=0.75,
+            tickformat=",.0f",
+        )
+        for k in list(color_kw):
+            if k.startswith("colorbar_"):
+                colorbar[k.removeprefix("colorbar_")] = color_kw.pop(k)
+        fig.add_trace(
+            go.Choropleth(
+                locations=has["iso3"],
+                z=z,
+                text=has["country"],
+                customdata=[measure.fmt(v) for v in has["value"]],
+                hovertemplate=(
+                    "<b>%{text}</b><br>"
+                    f"{measure.unit}: " "%{customdata}<extra></extra>"
+                ),
+                marker_line_width=0.4,
+                marker_line_color="white",
+                colorbar=colorbar,
+                **color_kw,
+            )
+        )
+
+    if not missing.empty:
+        fig.add_trace(
+            go.Choropleth(
+                locations=missing["iso3"],
+                z=np.zeros(len(missing)),
+                text=missing["country"],
+                colorscale=[[0, NO_DATA_COLOR], [1, NO_DATA_COLOR]],
+                showscale=False,
+                hovertemplate="<b>%{text}</b><br>No data<extra></extra>",
+                marker_line_width=0.4,
+                marker_line_color="white",
+            )
+        )
 
     # Highlight selected country
-    if selected_country and selected_country != "None":
-        sel_df = df[df["country_raw"] == selected_country]
-        if not sel_df.empty:
+    if selected_country:
+        sel = vals[vals["country"] == selected_country]
+        if not sel.empty:
             fig.add_trace(
                 go.Choropleth(
-                    locations=sel_df["iso3"],
+                    locations=sel["iso3"],
                     z=[1],
                     colorscale=[[0, "rgba(0,0,0,0)"], [1, "rgba(0,0,0,0)"]],
                     showscale=False,
@@ -70,57 +162,168 @@ def _make_map(df: pd.DataFrame, sector: str, selected_country: str | None) -> go
             showcoastlines=True,
             coastlinecolor="rgba(128,128,128,0.3)",
             showland=True,
-            landcolor="rgba(240,240,240,0.5)",
+            landcolor=LAND_COLOR,
             showocean=True,
             oceancolor="rgba(210,230,250,0.4)",
             showlakes=False,
             projection_type="natural earth",
             bgcolor="rgba(0,0,0,0)",
         ),
-        coloraxis_colorbar=dict(
-            title=dict(text="% change", side="right"),
-            thickness=12,
-            len=0.7,
-            tickformat=".0f",
-            ticksuffix="%",
-        ),
-        height=320,
+        height=height,
     )
-    return fig
+    if missing.shape[0]:
+        caption = (caption + " " if caption else "") + "Dark grey = no data."
+    return fig, caption
 
 
-def _sector_card(df: pd.DataFrame, sector: str, selected_country: str | None):
-    """Render one sector block: header + map + metrics."""
+def _metrics_row(values: pd.Series, measure: Measure):
+    stats = get_summary_stats(values)
+    cols = st.columns(5 if stats["n_missing"] else 4)
+    cols[0].metric("Mean", measure.fmt(stats["mean"]))
+    cols[1].metric("Median", measure.fmt(stats["median"]))
+    cols[2].metric("Countries > 0", str(stats["n_positive"]))
+    cols[3].metric("Countries < 0", str(stats["n_negative"]))
+    if stats["n_missing"]:
+        cols[4].metric("No data", str(stats["n_missing"]))
+
+
+def _country_callout(vals: pd.DataFrame, measure: Measure, selected_country: str | None, what: str):
+    if not selected_country:
+        return
+    row = vals[vals["country"] == selected_country]
+    if row.empty:
+        return
+    st.metric(label=f"{selected_country} — {what}", value=measure.fmt(row["value"].iloc[0]))
+
+
+# ---------------------------------------------------------------------------
+# Tabs
+# ---------------------------------------------------------------------------
+
+def _sector_card(df, result, sector, scenario, measure, selected_country):
     meta = SECTOR_META[sector]
-    stats = get_summary_stats(df, sector)
+    vals = sector_values(df, sector, scenario)
 
-    # Header
     st.markdown(f"### {meta['icon']} {sector}")
     st.caption(meta["description"])
+    _country_callout(vals, measure, selected_country, measure.unit)
 
-    # Country callout
-    if selected_country and selected_country != "None":
-        row = df[df["country_raw"] == selected_country]
-        if not row.empty:
-            val = row[sector].values[0]
-            delta_str = f"{val:+.1f}%"
-            st.metric(
-                label=f"{selected_country} — % change in output",
-                value=delta_str,
-                delta=delta_str,
-                delta_color="normal",
+    fig, caption = _make_map(vals, measure, selected_country)
+    st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
+    if caption:
+        st.caption(caption)
+    _metrics_row(vals["value"], measure)
+
+
+def _country_bar(df, result, scenario, measure, sectors, selected_country):
+    row = df[(df["country"] == selected_country) & df["sector"].isin(sectors)]
+    row = row.set_index("sector").reindex(sectors)
+    values = row[scenario]
+
+    y = values.fillna(0)
+    fig = go.Figure(
+        go.Bar(
+            x=sectors,
+            y=y,
+            marker_color=[
+                NO_DATA_COLOR if pd.isna(v) else (POS_COLOR if v >= 0 else NEG_COLOR)
+                for v in values
+            ],
+            marker_cornerradius=4,
+            text=[measure.fmt(v) for v in values],
+            textposition="outside",
+            cliponaxis=False,
+            customdata=[measure.fmt(v) for v in values],
+            hovertemplate="<b>%{x}</b><br>" f"{measure.unit}: " "%{customdata}<extra></extra>",
+        )
+    )
+    fig.update_layout(
+        showlegend=False,
+        margin=dict(l=0, r=0, t=30, b=0),
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        yaxis=dict(
+            title=f"{RESULTS[result]['label']} ({measure.unit})",
+            ticksuffix="%",
+            zeroline=True,
+            zerolinecolor="rgba(128,128,128,0.6)",
+            gridcolor="rgba(128,128,128,0.15)",
+        ),
+        xaxis_title="",
+        height=340,
+    )
+    st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
+
+
+def _intro_line(result: str, scenario: str, measure: Measure, n: int):
+    noun = RESULTS[result]["noun"]
+    scen_label = SCENARIOS[scenario]["label"]
+    if result == "EV":
+        if scenario == "NC vs BAU":
+            text = (
+                f"Showing the **welfare effect of National Commitments relative to BAU**, "
+                f"as **% of BAU 2050 GDP**."
             )
+        else:
+            text = (
+                f"Showing **{noun}** under the **{scen_label}** scenario, "
+                f"in **USD million**."
+            )
+    elif scenario == "NC vs BAU":
+        text = (
+            f"Showing the **% difference in {noun} in 2050** under National Commitments "
+            f"relative to BAU."
+        )
+    else:
+        text = (
+            f"Showing the **% change in {noun} between 2017 and 2050** under the "
+            f"**{scen_label}** scenario."
+        )
+    st.markdown(f"{text} Each map covers {n} countries from the GTAP dataset.")
+    if RESULTS[result]["note"]:
+        st.caption(RESULTS[result]["note"])
 
-    # Map
-    fig = _make_map(df, sector, selected_country)
-    st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
 
-    # Summary metrics row
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Global mean", f"{stats['mean']:+.1f}%")
-    m2.metric("Median", f"{stats['median']:+.1f}%")
-    m3.metric("Countries ↑", str(stats["n_positive"]))
-    m4.metric("Countries ↓", str(stats["n_negative"]))
+def _sectoral_tab(df, result, scenario, sectors, selected_country):
+    measure = get_measure(result, scenario)
+    _intro_line(result, scenario, measure, df["country"].nunique())
+
+    if not sectors:
+        st.warning("Select at least one sector from the sidebar to display results.")
+        return
+
+    pairs = [sectors[i: i + 2] for i in range(0, len(sectors), 2)]
+    for pair in pairs:
+        cols = st.columns(2)
+        for col, sector in zip(cols, pair):
+            with col:
+                _sector_card(df, result, sector, scenario, measure, selected_country)
+        st.space("small")
+
+    if selected_country:
+        st.divider()
+        st.subheader(
+            f":material/bar_chart: {selected_country} — {RESULTS[result]['label'].lower()} by sector"
+        )
+        _country_bar(df, result, scenario, measure, sectors, selected_country)
+
+
+def _ev_tab(df, scenario, selected_country):
+    measure = get_measure("EV", scenario)
+    _intro_line("EV", scenario, measure, df["country"].nunique())
+
+    vals = df[["country", "iso3", scenario]].rename(columns={scenario: "value"})
+    what = (
+        "welfare effect (% of BAU 2050 GDP)" if scenario == "NC vs BAU"
+        else "equivalent variation (USD million)"
+    )
+    _country_callout(vals, measure, selected_country, what)
+
+    fig, caption = _make_map(vals, measure, selected_country, height=480)
+    st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
+    if caption:
+        st.caption(caption)
+    _metrics_row(vals["value"], measure)
 
 
 # ---------------------------------------------------------------------------
@@ -128,42 +331,31 @@ def _sector_card(df: pd.DataFrame, sector: str, selected_country: str | None):
 # ---------------------------------------------------------------------------
 
 def render():
+    data = _load_all(DATA_FILE)
+
     # ── Sidebar controls ────────────────────────────────────────────────────
     with st.sidebar:
         st.subheader(":material/tune: Controls")
 
         scenario = st.selectbox(
             "Scenario",
-            options=[
-                "Business-as-usual (BAU)",
-                "Reference",
-                "National Commitments (NC)",
-            ],
+            options=list(SCENARIOS),
+            format_func=lambda s: SCENARIOS[s]["label"],
             index=0,
+            help="Applies to all four result tabs.",
         )
-
-        st.info(
-            "Only BAU results are available in this release. "
-            "Reference and NC scenarios coming soon.",
-            icon=":material/info:",
-        )
-
-        st.caption(
-            "Note: the current dataset contains BAU results. "
-            "Reference and NC scenarios will be added in future releases."
-        )
+        st.caption(SCENARIOS[scenario]["description"])
 
         st.divider()
 
-        df = load_gtap_data("data/Results_GTAP.csv")
-
-        country_options = ["None"] + sorted(df["country_raw"].tolist())
+        countries = sorted(data["EV"]["country"].tolist())
         selected_country = st.selectbox(
             "Highlight country",
-            options=country_options,
+            options=["None"] + countries,
             index=0,
             help="Select a country to highlight on all maps and show its values.",
         )
+        selected_country = None if selected_country == "None" else selected_country
 
         st.divider()
 
@@ -171,67 +363,20 @@ def render():
             "Sectors to display",
             options=SECTORS,
             default=SECTORS,
-            help="Show or hide individual sector maps.",
+            help="Applies to the sectoral output, factor demand and export tabs.",
         )
+        # Keep the canonical sector order regardless of selection order
+        sectors_to_show = [s for s in SECTORS if s in sectors_to_show]
 
-    # ── Page intro ──────────────────────────────────────────────────────────
-    st.markdown(
-        f"Showing **% change in sectoral output** relative to the baseline "
-        f"under the **{scenario}** scenario. Each map covers ~{len(df)} countries "
-        f"from the GTAP dataset."
-    )
-
-    if not sectors_to_show:
-        st.warning("Select at least one sector from the sidebar to display results.")
-        return
-
-    # ── Two-column grid of maps ─────────────────────────────────────────────
-    pairs = [sectors_to_show[i : i + 2] for i in range(0, len(sectors_to_show), 2)]
-
-    for pair in pairs:
-        cols = st.columns(len(pair))
-        for col, sector in zip(cols, pair):
-            with col:
-                _sector_card(df, sector, selected_country if selected_country != "None" else None)
-        st.space("small")
-
-    # ── Cross-sector bar chart for highlighted country ──────────────────────
-    if selected_country and selected_country != "None":
-        st.divider()
-        st.subheader(f":material/bar_chart: {selected_country} — all sectors")
-
-        row = df[df["country_raw"] == selected_country]
-        if not row.empty:
-            plot_df = pd.DataFrame(
-                {
-                    "Sector": sectors_to_show,
-                    "Change (%)": [row[s].values[0] for s in sectors_to_show],
-                }
-            )
-            fig_bar = px.bar(
-                plot_df,
-                x="Sector",
-                y="Change (%)",
-                color="Sector",
-                color_discrete_map={
-                    "Agriculture": "#4caf50",
-                    "Industry": "#2196f3",
-                    "Transport": "#ff9800",
-                    "Services": "#9c27b0",
-                },
-                text_auto=".1f",
-            )
-            fig_bar.update_layout(
-                showlegend=False,
-                margin=dict(l=0, r=0, t=10, b=0),
-                paper_bgcolor="rgba(0,0,0,0)",
-                plot_bgcolor="rgba(0,0,0,0)",
-                yaxis_title="% change in output",
-                xaxis_title="",
-                height=300,
-            )
-            fig_bar.update_traces(textposition="outside")
-            st.plotly_chart(fig_bar, use_container_width=True, config={"displayModeBar": False})
+    # ── Result tabs ─────────────────────────────────────────────────────────
+    tab_keys = SECTORAL_RESULTS + ["EV"]
+    tabs = st.tabs([RESULTS[k]["label"] for k in tab_keys])
+    for key, tab in zip(tab_keys, tabs):
+        with tab:
+            if key == "EV":
+                _ev_tab(data["EV"], scenario, selected_country)
+            else:
+                _sectoral_tab(data[key], key, scenario, sectors_to_show, selected_country)
 
     # ── Methodology note ────────────────────────────────────────────────────
     st.divider()
@@ -240,16 +385,23 @@ def render():
             """
             **How these values were estimated:**
             The GTAP-E model starts from a global benchmark equilibrium calibrated
-            to the GTAP Data Base v11. A scenario is introduced as a shock (changes
+            to the GTAP Data Base v11. Scenarios are introduced as shocks (changes
             in GDP, capital, population, labour, land use and/or climate-policy
             targets). Prices and quantities adjust across all sectors and regions
-            until a new equilibrium is found. The result shown here is the
-            **percentage deviation in sectoral output** between the scenario
-            equilibrium and the baseline — one value per country per broad sector
-            group.
+            until a new equilibrium is found.
+
+            - **BAU / NC** — sectoral results are the % change between 2017 and
+              2050; welfare is the equivalent variation in USD million.
+            - **NC vs BAU** — sectoral results are the % difference between the NC
+              and BAU pathways in 2050; welfare is expressed as % of BAU 2050 GDP.
+
+            Values are shown exactly as supplied by the model. Regional aggregates
+            (Africa, America, Asia, Europe) are not plotted.
 
             *Source: Burniaux & Truong (2002), GTAP-E Technical Paper No. 16;
             Aguiar et al. (2022), GTAP Data Base v11.*
             """
         )
+
+
 render()

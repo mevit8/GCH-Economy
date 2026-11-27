@@ -1,5 +1,7 @@
 import streamlit as st
 
+from utils.data import SECTORS, SECTOR_META
+
 st.markdown(
     """
     The CGE model starts from an **initial equilibrium** of the world economy,
@@ -16,27 +18,30 @@ st.info("**:material/check_circle: New equilibrium**\n\nA new economic equilibri
 
 st.subheader("Sector groups")
 
-with st.expander("🌾 Agriculture", expanded=False):
-    st.markdown("Primary production of crops, livestock, fisheries and forestry. Strongly linked to land, water availability, food security and rural income.")
-    st.caption("**Sub-sectors:** Paddy rice · wheat · cereal grains · vegetables, fruits and nuts · oil seeds · sugar crops · livestock · raw milk · fishing · forestry")
+for _sector in SECTORS:
+    _meta = SECTOR_META[_sector]
+    with st.expander(f"{_meta['icon']} {_sector}", expanded=False):
+        st.markdown(_meta["description"])
 
-with st.expander("🏭 Industry", expanded=False):
-    st.markdown("Manufacturing, mining, materials and energy-related production. Central for employment, value added, energy demand and industrial emissions.")
-    st.caption("**Sub-sectors:** Food products · textiles · wood and paper · metals · chemicals · pharmaceuticals · rubber and plastics · machinery · vehicles · coal mining · crude oil · gas · petroleum products · electricity")
+st.caption(
+    "Transport is the model's aggregate transport sector (land, air and water "
+    "combined); the transport sub-sectors are not shown separately."
+)
 
-with st.expander("🚢 Transport", expanded=False):
-    st.markdown("Mobility and freight activities connecting households, firms, tourism and trade. A major driver of fuel use and transport-related emissions.")
-    st.caption("**Sub-sectors:** Land transport · air transport · water transport")
-
-with st.expander("🏦 Services", expanded=False):
-    st.markdown("Market and public services supporting households, businesses, tourism and public welfare. Less energy-intensive per unit of output but large and fast-growing.")
-    st.caption("**Sub-sectors:** Construction · trade · accommodation and food services · warehousing · communication · financial and insurance services · real estate · business services · public administration · education · health · dwellings · water services")
-
-st.subheader("Key output: sectoral output (% change)")
+st.subheader("Key outputs")
 st.markdown(
     """
-    The primary result displayed in the **Explore results** tab is the
-    **percentage change in sectoral output** relative to the baseline — one
-    value per sector per country, presented as four choropleth world maps.
+    The **Explore results** tab presents four result categories as choropleth
+    world maps, with one shared scenario selector (BAU, NC, NC vs BAU):
+
+    | Result | Coverage | BAU / NC | NC vs BAU |
+    |---|---|---|---|
+    | **Sectoral output** (QO) | Seven sectors | % change, 2017–2050 | % difference vs BAU, 2050 |
+    | **Primary factor demand** (QFE) | Seven sectors | % change, 2017–2050 | % difference vs BAU, 2050 |
+    | **Export volumes** (QXW) | Seven sectors | % change, 2017–2050 | % difference vs BAU, 2050 |
+    | **Economic welfare – Equivalent Variation** (EV) | One value per country | USD million | % of BAU 2050 GDP |
+
+    Primary factor demand is a sector-level series and is not split by factor
+    type (labour, capital, land).
     """
 )
