@@ -397,7 +397,24 @@ def render():
 
             Values are shown exactly as supplied by the model. Regional aggregates
             (Africa, America, Asia, Europe) are not plotted.
+            """
+        )
 
+        st.markdown("**Modelling workflow**")
+        _, img_col, _ = st.columns([1, 3, 1])
+        with img_col:
+            st.image(
+                "assets/modelling_workflow.jpg",
+                caption=(
+                    "Scenario assessment workflow (2017–2050): BAU and NC scenarios → "
+                    "GTAP-E → sectoral output growth → national water accounts → "
+                    "basin allocation → Aqueduct 4.0 availability → basin water stress."
+                ),
+                width="stretch",
+            )
+
+        st.markdown(
+            """
             *Source: Burniaux & Truong (2002), GTAP-E Technical Paper No. 16;
             Aguiar et al. (2022), GTAP Data Base v11.*
             """
